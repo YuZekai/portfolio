@@ -99,7 +99,7 @@ document.addEventListener('click',ev=>{
  const a=b.dataset.action
  if(a==='go0'||a==='go1')go(+a[2])
  else if(a==='record')editEntry(null,b.dataset.symbol)
- else ({exportHistory,refreshMarket,editCash,explainValue,historyView,holdingHistory,showRealized,showFlow,togglePositions,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
+ else ({exportHistory,refreshMarket,editCash,explainValue,historyView,showRealized,showFlow,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
 })
 function onfilter(e){let k=e.target.dataset.filter;if(['text','month','kind'].includes(k)){filter[k]=e.target.value;refreshLogs()}}
 document.addEventListener('input',onfilter)
@@ -220,7 +220,7 @@ function marketHead(st){
  <span><small>账户总资产 · USD</small><b>${total===null?'—':cash(total)}</b></span>
  <button class="plain" data-action="editCash"><small>美元现金 ${ic('next')}</small><b>${cashState?cash(cashState.balance):'录入余额'}</b></button>
  <button class="plain" data-action="explainValue"><small>美股累计盈亏 · USD ${ic('next')}</small><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></button>
- <div class="market-actions"><button class="link" data-action="holdingHistory">历史持仓</button><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
+ <div class="market-actions"><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
  </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''}${asOf} · 报价可能延迟</small><small>${cashState?'现金基准 '+cashState.anchor.day+' · 流水截至 '+cashState.lastDay:'录入美元现金余额后显示账户总资产'}</small></div>
  ${issue?'<small class="warn">'+esc(issue)+'</small>':''}</section>`
 }
@@ -239,8 +239,8 @@ function historyView(){
  const rows=stockHistory();
  openBox('美元账户估值历史',`<div class="full soft">按 UTC+8 每天记录最近一次美股估值。账户总资产按当时的现金账本余额计算。</div><div class="full scroll">${rows.length?'<table><tr><th>日期</th><th>美股市值 USD</th><th>美元现金</th><th>总资产 USD</th></tr>'+rows.map(({day,info:v})=>`<tr><td>${day}</td><td>${cash(v.mv)}</td><td>${Number.isFinite(v.cash)?cash(v.cash):'—'}</td><td>${Number.isFinite(v.total)?cash(v.total):'—'}</td></tr>`).join('')+'</table>':empty()}</div>`)
 }
-function holdingHistory(){
- const {list,earned}=stats(db);
+function holdingHistory(st){
+ const {list,earned}=st;
  const held=new Set(list.map(p=>p.sym));
  const sales=earned.currencies[0].sales.filter(({e})=>e.kind==='卖出');
  const saleRows=sales.map(({e,qty,pl})=>{
@@ -249,9 +249,9 @@ function holdingHistory(){
  }).join('');
  const records=stockHistory().filter(r=>Array.isArray(r.info.holdings)).map(({day,info})=>({day:day+' · 日估值',positions:info.holdings}));
  records.push({day:date(db.base)+' · 券商快照',positions:db.positions});
- const view=records.map(({day,positions})=>`<details class="space"><summary>${esc(day)} · ${positions.length} 个标的</summary><div class="scroll"><table><thead><tr><th>标的</th><th>股数</th><th>参考价 USD</th><th>市值 USD</th></tr></thead><tbody>${positions.map(p=>`<tr><td>${esc(p.sym)}</td><td>${p.qty}</td><td>${p.price>0?cash(p.price):'—'}</td><td>${cash(p.val)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
- openBox('历史持仓',`<section class="full"><h3>卖出记录</h3><div class="scroll">${sales.length?'<table><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div></section>
- <section class="full"><h3>持仓快照 · UTC+8</h3>${view}</section>`);
+ const view=records.map(({day,positions})=>`<details class="space" data-holding-day="${esc(day)}"><summary>${esc(day)} · ${positions.length} 个标的</summary><div class="scroll"><table data-sort-id="${esc(day)}"><thead><tr><th>标的</th><th>股数</th><th>参考价 USD</th><th>市值 USD</th></tr></thead><tbody>${positions.map(p=>`<tr><td>${esc(p.sym)}</td><td>${p.qty}</td><td>${p.price>0?cash(p.price):'—'}</td><td>${cash(p.val)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
+ return `<section class="history-holdings"><div class="row tabhead"><h2>历史持仓</h2></div><h3>卖出记录</h3><div class="scroll">${sales.length?'<table data-sort-id="historical-sales"><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div>
+ <h3>持仓快照 · UTC+8</h3>${view}</section>`;
 }
 
 function repaint(){if(db&&authorized&&!tab&&!$('dlg').open&&!saving)render()}
@@ -349,7 +349,7 @@ function figures(st){
 function chart(st){
  let a=st.list.slice(0,5);if(st.list.length>5)a.push({sym:'其他',val:sum(st.list.slice(5),'val')})
  let z=0,parts=a.map((p,i)=>{let t=z;z+=st.total?p.val/st.total*100:0;return colors[i]+' '+t+'% '+z+'%'}).join(',')
- return `<section><div class="row tabhead"><div class="flex"><h2>美股分布</h2><em>Portfolio</em></div><button class="link" id="showPositions" data-action="togglePositions">${expanded?"收起持仓":"查看持仓"} ${ic('next')}</button></div><div class="allocBody"><div class="ring" style="background:${st.total?'conic-gradient('+parts+')':'var(--shade)'}"><div><b>${st.list.length}</b><small>持仓标的</small></div></div><div class="legend">${a.map((p,i)=>`<div class="row"><span><i class="dot" style="background:${colors[i]}"></i>${p.sym}</span><b>${st.total?f(p.val/st.total*100,1):'0'}%</b></div>`).join('')}</div></div></section>`
+ return `<section><div class="row tabhead"><div class="flex"><h2>美股分布</h2><em>Portfolio</em></div></div><div class="allocBody"><div class="ring" style="background:${st.total?'conic-gradient('+parts+')':'var(--shade)'}"><div><b>${st.list.length}</b><small>持仓标的</small></div></div><div class="legend">${a.map((p,i)=>`<div class="row"><span><i class="dot" style="background:${colors[i]}"></i>${p.sym}</span><b>${st.total?f(p.val/st.total*100,1):'0'}%</b></div>`).join('')}</div></div></section>`
 }
 function logRow(e){
  const result=realizedMap.get(e.id)
@@ -365,12 +365,73 @@ function overview(st){
  <div class="middle">${chart(st)}
  <section><div class="row tabhead"><div class="flex"><h2>最近交易</h2><em>Transactions</em></div><button class="link" data-action="all">全部 ${events.length} 笔 ${ic('next')}</button></div><div>${events.slice(0,4).map(logRow).join('')||empty()}</div></section></div>
  <div class="minirow row"><span>买入支出 <b>${cash(sum(us.filter(e=>e.kind==='买入'),'money'))}</b></span><span>卖出回款 <b>${cash(sum(us.filter(e=>e.kind==='卖出'),'money'))}</b></span><span>返费 <b>${cash(sum(us.filter(e=>e.kind==='返费'),'money'))}</b></span><span>股息 <b>${cash(sum(us.filter(e=>e.kind==='股息'),'money'))}</b></span></div>
- <div id="positions" ${expanded?"":"hidden"}>${holdings(st)}</div>`
+ <div id="positions">${holdings(st)}${holdingHistory(st)}</div>`
 }
+const tableOrders=new Map();
+const tableTextOrder=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+function sortValue(cell){
+ const label=cell.dataset.value??cell.textContent.trim();
+ if(!label||['—','待填','待补成本','待更新'].includes(label))return null;
+ const normalized=label.replace(/[,$%\s]/g,'').replace('−','-');
+ return /^[-+]?\d+(?:\.\d+)?$/.test(normalized)?Number(normalized):label;
+}
+function applyTableOrder(table,order){
+ const header=table.tHead.rows[0];
+ for(const [index,th] of Array.from(header.cells).entries()){
+  const active=index===order.column;
+  if(active)th.setAttribute('aria-sort',order.direction===1?'ascending':'descending');
+  else th.removeAttribute('aria-sort');
+  th.querySelector('.sort-arrow').textContent=active?(order.direction===1?'↑':'↓'):'↕';
+ }
+ const body=table.tBodies[0];
+ if(!body)return;
+ const rows=Array.from(body.rows).map((row,index)=>({row,index,value:sortValue(row.cells[order.column])}));
+ rows.sort((a,b)=>{
+  if(a.value===null||b.value===null)return a.value===b.value?a.index-b.index:a.value===null?1:-1;
+  const delta=typeof a.value==='number'&&typeof b.value==='number'?a.value-b.value:tableTextOrder.compare(String(a.value),String(b.value));
+  return order.direction*delta||a.index-b.index;
+ });
+ body.append(...rows.map(r=>r.row));
+}
+function enhanceTables(root,group){
+ for(const [index,table] of Array.from(root.querySelectorAll('table')).entries()){
+  const key=group+'|'+(table.dataset.sortId||index);
+  if(!table.tHead&&table.rows[0]?.querySelector('th'))table.createTHead().append(table.rows[0]);
+  const header=table.tHead?.rows[0];
+  if(!header)continue;
+  for(const row of Array.from(table.tBodies[0]?.rows||[])){
+   if(row.dataset.total!==undefined)(table.tFoot||table.createTFoot()).append(row);
+  }
+  for(const [column,th] of Array.from(header.cells).entries()){
+   const name=th.textContent.trim();
+   const button=document.createElement('button');
+   button.type='button';button.className='table-sort';
+   button.setAttribute('aria-label','按'+name+'排序');
+   const arrow=document.createElement('span');
+   arrow.className='sort-arrow';arrow.setAttribute('aria-hidden','true');arrow.textContent='↕';
+   button.append(name,arrow);
+   button.onclick=()=>{
+    const previous=tableOrders.get(key);
+    const order={column,direction:previous?.column===column?-previous.direction:1};
+    tableOrders.set(key,order);
+    applyTableOrder(table,order);
+   };
+   th.scope='col';
+   th.replaceChildren(button);
+  }
+  if(!tableOrders.has(key)&&table.dataset.sortId==='current-holdings')tableOrders.set(key,{column:1,direction:-1});
+  const order=tableOrders.get(key);
+  if(order)applyTableOrder(table,order);
+ }
+}
+
 function render(){
  const st=stats(db);realizedMap=st.earned.byId
  $('nav').innerHTML=['总览','交易记录'].map((t,i)=>`<button class="${tab===i?'on':''}" aria-pressed="${tab===i}" data-action="go${i}"><em>${['Overview','Transactions'][i]} · </em>${t}</button>`).join('')
- $('app').innerHTML=[overview,ledger][tab](st)
+ const openDays=new Set(Array.from($('app').querySelectorAll('details[data-holding-day][open]'),el=>el.dataset.holdingDay));
+ $('app').innerHTML=[overview,ledger][tab](st);
+ for(const detail of $('app').querySelectorAll('details[data-holding-day]'))detail.open=openDays.has(detail.dataset.holdingDay);
+ enhanceTables($('app'),tab===0?'overview':'transactions');
  const manual=db.events.some(e=>e.apply)
  $('stamp').textContent='持仓快照 '+date(db.base).slice(0,10)+(manual?' · 含后续记录':'')+' · UTC+8'
  if(tab===1)refreshLogs()
@@ -386,18 +447,11 @@ function showFlow(){
  const months=[...new Set(transactions().map(e=>e.date.slice(0,7)))]
  openBox('投资净投入', ['USD'].map(c=>{
  let rows=months.filter(m=>{let a=flow(c,m);return a.out||a.inc})
- return '<div class="full scroll"><h3>'+c+'</h3><table><tr><th>月份</th><th>买入及费用</th><th>回款及收入</th><th>净投入</th></tr>'+[...rows,''].map(m=>{let a=flow(c,m);return '<tr><td>'+(m||'合计')+'</td><td>'+f(a.out)+'</td><td>'+f(a.inc)+'</td><td><b>'+f(a.net)+'</b></td></tr>'}).join('')+'</table></div>'}).join('')+
+ return '<div class="full scroll"><h3>'+c+'</h3><table><tr><th>月份</th><th>买入及费用</th><th>回款及收入</th><th>净投入</th></tr>'+[...rows,''].map(m=>{let a=flow(c,m);return (m?'<tr>':'<tr data-total>')+'<td>'+(m||'合计')+'</td><td>'+f(a.out)+'</td><td>'+f(a.inc)+'</td><td><b>'+f(a.net)+'</b></td></tr>'}).join('')+'</table></div>'}).join('')+
  '<div class="soft full">买入时，现金转为持仓，买入金额不计为亏损。买入及费用包含买入交收金额、单列手续费与税款。卖出回款、股息、返费、投资奖励及利息抵减投入。负数表示收回的金额更多。<br><br>不含银行消费、普通换汇、出入金和未执行的定投。净投入不等于账户余额或投资盈亏。</div>')
 }
 const transactionKinds=kinds.filter(k=>!k.startsWith('基金')&&!['定投计划','月结单','服务开通'].includes(k))
 const transactions=()=>ordered(db.events.filter(e=>e.cur==='USD'&&transactionKinds.includes(e.kind)))
-let expanded=false
-function togglePositions(){
- expanded=!expanded
- $('positions').hidden=!expanded
- $('showPositions').innerHTML=(expanded?'收起持仓':'查看持仓')+ic('next')
- if(expanded)$('positions').scrollIntoView({block:'nearest'})
-}
 function opts(a,v,all){return (all?'<option value="">'+all+'</option>':'')+a.map(x=>`<option ${x===v?'selected':''}>${esc(x)}</option>`).join('')}
 const empty=()=>'<div class="empty">暂无记录</div>',summary=a=>'<div class="summary">'+a.map(([k,v])=>`<div><small>${k}</small><b>${v}</b></div>`).join('')+'</div>'
 function resetFilters(){filter={text:'',kind:'',month:''}}
@@ -414,7 +468,7 @@ function refreshLogs(){
  return summary([['买入 · '+c,f(amount('买入'))],['卖出回款 · '+c,f(amount('卖出'))],['股息 · '+c,f(amount('股息'))],['净投入 · '+c,f(round(amount('out')-amount('出金')-amount('in')+amount('入金')))]])}).join('')+`<div class="row"><small>共 ${a.length} 条 · 净投入按筛选结果计算 · 点击编辑</small><button class="link" data-action="export">导出筛选结果 ${ic('save')}</button></div><div>${a.map(logRow).join('')||empty()}</div>`
 }
 function holdings(st){
- return `<section class="card"><div class="row tabhead"><h2>美股持仓</h2><button class="btn" data-action="quotes">${ic('edit')}手动填价</button></div><div class="scroll"><table><thead><tr><th>标的</th><th>市值 / 占比</th><th>数量</th><th>参考价 / 均价</th><th>持仓盈亏</th><th>参考价来源</th><th>操作</th></tr></thead><tbody>${st.list.map(p=>`<tr><td><b>${p.sym}</b><small>${esc(p.name)}</small></td><td><b>${cash(p.val)}</b><small>${st.total?f(100*p.val/st.total,2):0}%</small></td><td>${p.qty}</td><td>${p.price?f(p.price,3):'待填'}<small>${f(p.cost,4)}</small></td><td class="${cls(p.pl)}">${signed(p.pl)}<small class="${cls(p.pl)}">${p.pct===null?'—':rate(p.pct)}</small></td><td>${p.feed?esc(p.feed)+(p.cached?' · 缓存':''):p.est?'交收金额估算':p.at===db.base?'原始快照':p.at?'手动更新':'待更新'}<small>${date(p.at)}</small></td><td><button class="link" data-action="record" data-symbol="${p.sym}">记一笔</button></td></tr>`).join('')}</tbody></table></div>
+ return `<section class="card"><div class="row tabhead"><h2>美股持仓</h2><button class="btn" data-action="quotes">${ic('edit')}手动填价</button></div><div class="scroll"><table data-sort-id="current-holdings"><thead><tr><th>标的</th><th>市值 / 占比</th><th>数量</th><th>参考价 / 均价</th><th>持仓盈亏</th><th>参考价来源</th></tr></thead><tbody>${st.list.map(p=>`<tr><td data-value="${p.sym}"><b>${p.sym}</b><small>${esc(p.name)}</small><button class="link position-entry" data-action="record" data-symbol="${p.sym}">记一笔</button></td><td data-value="${p.val}"><b>${cash(p.val)}</b><small>${st.total?f(100*p.val/st.total,2):0}%</small></td><td>${p.qty}</td><td data-value="${p.price||''}">${p.price?f(p.price,3):'待填'}<small>${f(p.cost,4)}</small></td><td data-value="${p.pl}" class="${cls(p.pl)}">${signed(p.pl)}<small class="${cls(p.pl)}">${p.pct===null?'—':rate(p.pct)}</small></td><td data-value="${esc(p.feed||(p.est?'交收金额估算':p.at===db.base?'原始快照':p.at?'手动更新':''))}">${p.feed?esc(p.feed)+(p.cached?' · 缓存':''):p.est?'交收金额估算':p.at===db.base?'原始快照':p.at?'手动更新':'待更新'}<small>${date(p.at)}</small></td></tr>`).join('')}</tbody></table></div>
  <div class="soft space">按 ${date(db.base)} 的持仓快照和之后勾选联动的交易计算。买入按交收金额加权平均，卖出不改变剩余均价，联动兑换按零成本计入。未填价格的新增兑换暂按零市值。在线估值按持股数乘均价计算参考成本，原快照按券商展示值保留，舍入可能相差数分。表内浮盈亏不含已卖出收益与股息，两项另见总览收益明细。<br>行情时间为 UTC+8，常规交易时段在前台约每分钟查询。延迟或未取得报价时沿用最近参考值。各项按美元显示，红涨绿跌。</div><div class="row space"><button class="link" data-action="snapshot">查看原始快照与当日盈亏 ${ic('next')}</button><button class="link" data-action="positionsCSV">导出持仓</button></div></section>`
 }
 function openBox(title,content,submit,remove){
@@ -423,6 +477,7 @@ function openBox(title,content,submit,remove){
  function run(f){try{f()}catch(e){$('err').textContent=e.message}}
  $('frm').onsubmit=e=>{e.preventDefault();if(submit)run(submit)}
  if(remove)$('del').onclick=()=>{if(confirm('确定删除这条记录？如已联动，将同步重算持仓。'))run(remove)}
+ enhanceTables(dlg,title);
  dlg.showModal()
 }
 function field(id,label,v='',attrs='',full=false){return `<label class="${full?'full':''}">${label}<input id="${id}" value="${esc(v)}" ${attrs}></label>`}
@@ -467,7 +522,7 @@ function quotes(){
  })
 }
 function snapshot(){
- openBox('原始美股快照',`<p class="soft full">${date(db.base)} · USD · 原始持仓数据</p><div class="scroll full"><table><tr><th>标的 / 数量</th><th>价格 / 成本</th><th>市值 / 盈亏</th><th>当日盈亏</th></tr>${db.positions.map(p=>`<tr><td>${p.sym}<small>${p.qty}</small></td><td>${f(p.price,3)}<small>${f(p.cost,4)}</small></td><td>${cash(p.val)}<small>${signed(p.pl)}</small></td><td>${signed(p.day)}<small>${rate(p.dp)}</small></td></tr>`).join('')}</table></div>`)
+ openBox('原始美股快照',`<p class="soft full">${date(db.base)} · USD · 原始持仓数据</p><div class="scroll full"><table><tr><th>标的 / 数量</th><th>价格 / 成本</th><th>市值 / 盈亏</th><th>当日盈亏</th></tr>${db.positions.map(p=>`<tr><td data-value="${p.sym}">${p.sym}<small>${p.qty}</small></td><td data-value="${p.price}">${f(p.price,3)}<small>${f(p.cost,4)}</small></td><td data-value="${p.val}">${cash(p.val)}<small>${signed(p.pl)}</small></td><td data-value="${p.day}">${signed(p.day)}<small>${rate(p.dp)}</small></td></tr>`).join('')}</table></div>`)
 }
 function download(name,str,mime='application/json'){
  let a=document.createElement('a'),url=URL.createObjectURL(new Blob([str],{type:mime}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
