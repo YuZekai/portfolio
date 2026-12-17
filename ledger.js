@@ -188,11 +188,11 @@ function mergeMarket(data,fromHistory=false){
 function fundState(){
  const rows=transactions().filter(e=>active(e)&&e.cur==='HKD'&&e.kind.startsWith('基金')).reverse()
  const lots=rows.filter(e=>['基金认购','基金赎回'].includes(e.kind))
- const name=lots[0]?.note.split(' · ')[0]||'港元基金'
+ const name=lots.find(e=>e.note&&db.fundNote?.includes(e.note.split(' · ')[0]))?.note.split(' · ')[0]||'港元基金'
  let qty=0,bad=false
  const nav=market.fund
  for(let e of lots){
-  if(!(e.qty>0)||e.sym&&e.sym!==nav?.isin||e.note&&e.note.includes(' · ')&&!e.note.startsWith(name+' · '))bad=true
+  if(!(e.qty>0)||(e.sym?e.sym!==nav?.isin:!e.note||e.note.split(' · ')[0]!==name))bad=true
   qty+=e.qty*(e.kind==='基金认购'?1:-1)
   if(qty< -1e-7)bad=true
  }
@@ -200,7 +200,7 @@ function fundState(){
  const amount=k=>sum(rows.filter(e=>e.kind===k),'money')
  const net=round(amount('基金认购')-amount('基金退款')-amount('基金赎回')),div=amount('基金分红')
  const mv=bad||qty&&!nav?null:round(qty*(nav?.price||0))
- return {name,qty,bad,mv,net,div,pl:mv===null?null:round(mv-net+div),has:lots.length>0}
+ return {name,qty,bad,mv,net,div,buy:amount('基金认购'),refund:amount('基金退款'),sold:amount('基金赎回'),pl:mv===null?null:round(mv-net+div),has:lots.length>0}
 }
 function valuation(st){
  const fund=fundState(),fx=market.fx?.rate,u=flow('USD').net,h=flow('HKD').net
@@ -211,13 +211,15 @@ function valuation(st){
 function marketHead(st){
  const {fund:g,mv,pl,fx,mismatch}=valuation(st),nav=market.fund
  const count=st.list.filter(p=>p.feed&&!p.cached).length
+ const times=st.list.filter(p=>p.feed&&!p.cached).map(p=>p.at).sort()
+ const asOf=times.length?' · '+date(times[0]).slice(5)+(times.at(-1)===times[0]?'':'–'+(times[0].slice(0,10)===times.at(-1).slice(0,10)?times.at(-1).slice(11):date(times.at(-1)).slice(5)))+' UTC+8':''
  const issue=mismatch?'有交易未联动持仓，暂不合并':g.bad?'请核对基金份额及类别':notice
  return `<section class="quotes"><div class="row tape">
  <span><small>合计市值 · USD</small><b>${mv===null?'—':cash(mv)}</b></span>
  <button class="plain" data-action="explainValue"><small>累计盈亏 · 含奖励 ${ic('next')}</small><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></button>
- <button class="plain" data-action="fundInfo"><small>港元基金 · 含分红盈亏 ${ic('next')}</small><b>${g.mv===null?'—':'HK'+cash(g.mv)}</b> <span class="${cls(g.pl)}">${g.pl===null?'':pnlMoney(g.pl,'HKD')}</span></button>
+ <button class="plain" data-action="fundInfo"><small>基金市值 · 认购 HK${cash(g.buy)} ${ic('next')}</small><b>${g.mv===null?'—':'HK'+cash(g.mv)}</b> <span class="${cls(g.pl)}">${g.pl===null?'':'含息 '+pnlMoney(g.pl,'HKD')}</span></button>
  <div class="market-actions"><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
- </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''} · 报价可能延迟</small><small>${nav?'净值 HK'+cash(nav.price)+' · '+nav.date+(nav.cached?' 缓存':''):'净值待更新'}　${fx?'USD/HKD '+f(fx,4)+' · '+market.fx.date+(market.fx.cached?' 缓存':''):'汇率待更新'}</small></div>
+ </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''}${asOf} · 报价可能延迟</small><small>${nav?'净值 HK'+cash(nav.price)+' · '+nav.date+(nav.cached?' 缓存':''):'净值待更新'}　${fx?'USD/HKD '+f(fx,4)+' · '+market.fx.date+(market.fx.cached?' 缓存':''):'汇率待更新'}</small></div>
  ${issue?'<small class="warn">'+esc(issue)+'</small>':''}</section>`
 }
 function explainValue(){
@@ -234,8 +236,8 @@ function explainValue(){
 function fundInfo(){
  const g=fundState(),q=market.fund
  openBox('基金估值 · HKD',`<section class="full"><b>${esc(g.name)}</b><small>${q?'Franklin Templeton · '+esc(q.isin)+' · '+q.date+(q.cached?' 缓存':''):'暂未取得净值'}</small>
- ${[['持有份额',g.bad?'待核对':g.qty],['每份净值',q?f(q.price,4):'—'],['基金市值',g.mv===null?'—':f(g.mv)],['认购减退款及赎回',f(g.net)],['已收分红',f(g.div)],['累计盈亏（含分红）',g.pl===null?'—':pnlMoney(g.pl,'HKD')]].map(([a,b])=>`<div class="row space"><span>${a}</span><b>${b}</b></div>`).join('')}
- <div class="soft space">按基金公司公布的最新单位净值计价。仅支持当前港元份额，新增认购或赎回请填写实际份额及相同 ISIN。<br>${esc(db.fundNote)}</div></section>`)
+ ${[['认购金额','HK'+cash(g.buy)],['认购余额退款',f(g.refund)],...(g.sold?[['赎回到账',f(g.sold)]]:[]),['持有份额',g.bad?'待核对':g.qty],['每份净值',q?f(q.price,4):'—'],['基金市值',g.mv===null?'—':f(g.mv)],['已收分红',f(g.div)],['累计盈亏（含分红）',g.pl===null?'—':pnlMoney(g.pl,'HKD')]].map(([a,b])=>`<div class="row space"><span>${a}</span><b>${b}</b></div>`).join('')}
+ <div class="soft space">${g.mv===null?'等待净值或核对份额。':'市值 '+f(g.mv)+' ＋ 分红 '+f(g.div)+' ＋ 退款 '+f(g.refund)+(g.sold?' ＋ 赎回 '+f(g.sold):'')+' − 认购 '+f(g.buy)+' ＝ '+pnlMoney(g.pl,'HKD')}<br>股票现金奖励不计入基金收益。新增同一基金的认购或赎回时，请填写实际份额，代码使用上方 ISIN。</div></section>`)
 }
 function historyView(){
  const rows=marks.filter(r=>isDay(r.day)&&Number.isFinite(r.info?.mv)&&Number.isFinite(r.info.pl))
@@ -305,7 +307,7 @@ function stats(d){
  if(q&&q.at>=p.at){p.price=q.price;p.at=q.at;p.est=false;p.changed=true}
  const feed=d===db?market.prices[p.sym]:null
  if(feed&&feed.at>=p.at){p.price=feed.price;p.at=feed.at;p.feed=feed.source;p.cached=feed.cached;p.est=false;p.changed=true}
- if(p.changed){p.val=round(p.qty*p.price);p.pl=round(p.qty*(p.price-p.cost));p.pct=p.cost?100*(p.price/p.cost-1):null;p.day=null}
+ if(p.changed){p.val=round(p.qty*p.price);p.pl=round(p.val-round(p.qty*p.cost));p.pct=p.cost?100*(p.price/p.cost-1):null;p.day=null}
  }
  let list=[...map.values()].sort((a,b)=>b.val-a.val),total=sum(list,'val'),pl=sum(list,'pl'),cost=round(total-pl)
  return {earned:earnings(d,linked),list,total,pl,cost,pct:cost?100*pl/cost:0,}
@@ -324,7 +326,7 @@ function valid(d){
 function figures(st){
  const r=st.earned.currencies[0],estimated=r.est&&r.sales.some(x=>x.est&&x.e.qty)
  return `<div class="figures">
- <div><small>美股市值 · USD</small><strong>${cash(st.total)}</strong><span class="detail">成本 ${cash(st.cost)}</span></div>
+ <div><small>美股市值 · USD</small><strong>${cash(st.total)}</strong><span class="detail">参考成本 ${cash(st.cost)}</span></div>
  <div><small>美股持仓盈亏</small><strong class="${cls(st.pl)}">${signed(st.pl)}</strong><span class="detail">收益率 ${rate(st.pct)}</span></div>
  <div class="results"><small>美元已实现收益${estimated?' · 估算':''}</small><strong class="${cls(r.net)}">${signed(r.net)}</strong><button class="link" data-action="showRealized">${r.pending?r.pending+' 笔待补成本':'含股息 '+cash(r.div)} · 明细 ${ic('next')}</button></div>
  <div><small>美元净投入</small><strong>${cash(flow('USD').net)}</strong><button class="link" data-action="showFlow">按月查看 ${ic('next')}</button></div>
@@ -348,7 +350,7 @@ function overview(st){
  return `${marketHead(st)}${figures(st)}
  <div class="middle">${chart(st)}
  <section><div class="row tabhead"><div class="flex"><h2>最近交易</h2><em>Transactions</em></div><button class="link" data-action="all">全部 ${events.length} 笔 ${ic('next')}</button></div><div>${events.slice(0,4).map(logRow).join('')||empty()}</div></section></div>
- <div class="minirow row"><span>买入支出 <b>${cash(sum(us.filter(e=>e.kind==='买入'),'money'))}</b></span><span>卖出回款 <b>${cash(sum(us.filter(e=>e.kind==='卖出'),'money'))}</b></span><span>返费 <b>${cash(sum(us.filter(e=>e.kind==='返费'),'money'))}</b></span><span>港元净投入 <b>HK${cash(flow('HKD').net)}</b></span></div>
+ <div class="minirow row"><span>买入支出 <b>${cash(sum(us.filter(e=>e.kind==='买入'),'money'))}</b></span><span>卖出回款 <b>${cash(sum(us.filter(e=>e.kind==='卖出'),'money'))}</b></span><span>返费 <b>${cash(sum(us.filter(e=>e.kind==='返费'),'money'))}</b></span><span>基金认购 <b>HK${cash(fundState().buy)}</b></span></div>
  <div id="positions" ${expanded?"":"hidden"}>${holdings(st)}</div>`
 }
 function render(){
@@ -395,11 +397,11 @@ function refreshLogs(){
  let a=filtered()
  $('logs').innerHTML=['USD','HKD'].map(c=>{let r=a.filter(e=>e.cur===c&&active(e));if(!r.length)return ''
  let amount=k=>sum(r.filter(e=>k==='in'?!neg.includes(e.kind):k==='out'?neg.includes(e.kind):e.kind===k),'money')
- return summary([['买入及认购 · '+c,f(amount('买入')+amount('基金认购'))],['卖出及赎回 · '+c,f(amount('卖出')+amount('基金赎回'))],['股息及分红 · '+c,f(amount('股息')+amount('基金分红'))],['净投入 · '+c,f(round(amount('out')-amount('出金')-amount('in')+amount('入金')))]])}).join('')+`<div class="row"><small>共 ${a.length} 条 · 买入增加持仓，净投入已扣除返费等回款 · 点击编辑</small><button class="link" data-action="export">导出筛选结果 ${ic('save')}</button></div><div>${a.map(logRow).join('')||empty()}</div>`
+ return summary([['买入及认购 · '+c,f(amount('买入')+amount('基金认购'))],['卖出及赎回 · '+c,f(amount('卖出')+amount('基金赎回'))],['股息及分红 · '+c,f(amount('股息')+amount('基金分红'))],['净投入 · '+c,f(round(amount('out')-amount('出金')-amount('in')+amount('入金')))]])}).join('')+`<div class="row"><small>共 ${a.length} 条 · 净投入按筛选结果计算 · 点击编辑</small><button class="link" data-action="export">导出筛选结果 ${ic('save')}</button></div><div>${a.map(logRow).join('')||empty()}</div>`
 }
 function holdings(st){
  return `<section class="card"><div class="row tabhead"><h2>美股持仓</h2><button class="btn" data-action="quotes">${ic('edit')}手动填价</button></div><div class="scroll"><table><thead><tr><th>标的</th><th>市值 / 占比</th><th>数量</th><th>参考价 / 均价</th><th>持仓盈亏</th><th>参考价来源</th><th>操作</th></tr></thead><tbody>${st.list.map(p=>`<tr><td><b>${p.sym}</b><small>${esc(p.name)}</small></td><td><b>${cash(p.val)}</b><small>${st.total?f(100*p.val/st.total,2):0}%</small></td><td>${p.qty}</td><td>${p.price?f(p.price,3):'待填'}<small>${f(p.cost,4)}</small></td><td class="${cls(p.pl)}">${signed(p.pl)}<small class="${cls(p.pl)}">${p.pct===null?'—':rate(p.pct)}</small></td><td>${p.feed?esc(p.feed)+(p.cached?' · 缓存':''):p.est?'交收金额估算':p.at===db.base?'原始快照':p.at?'手动更新':'待更新'}<small>${date(p.at)}</small></td><td><button class="link" data-action="record" data-symbol="${p.sym}">记一笔</button></td></tr>`).join('')}</tbody></table></div>
- <div class="soft space">按 ${date(db.base)} 的持仓快照和之后勾选联动的交易计算。买入按交收金额加权平均，卖出不改变剩余均价，联动兑换按零成本计入。未填价格的新增兑换暂按零市值。表内浮盈亏不含已卖出收益与股息，两项另见总览收益明细。<br>行情时间为 UTC+8，常规交易时段在前台约每分钟查询。延迟或未取得报价时沿用最近参考值。各项按美元显示，红涨绿跌。</div>${db.fundNote?`<div class="soft space">${esc(db.fundNote)}</div>`:""}<div class="row space"><button class="link" data-action="snapshot">查看原始快照与当日盈亏 ${ic('next')}</button><button class="link" data-action="positionsCSV">导出持仓</button></div></section>`
+ <div class="soft space">按 ${date(db.base)} 的持仓快照和之后勾选联动的交易计算。买入按交收金额加权平均，卖出不改变剩余均价，联动兑换按零成本计入。未填价格的新增兑换暂按零市值。在线估值按持股数乘均价计算参考成本，原快照按券商展示值保留，舍入可能相差数分。表内浮盈亏不含已卖出收益与股息，两项另见总览收益明细。<br>行情时间为 UTC+8，常规交易时段在前台约每分钟查询。延迟或未取得报价时沿用最近参考值。各项按美元显示，红涨绿跌。</div><div class="row space"><button class="link" data-action="snapshot">查看原始快照与当日盈亏 ${ic('next')}</button><button class="link" data-action="positionsCSV">导出持仓</button></div></section>`
 }
 function openBox(title,content,submit,remove){
  const dlg=$('dlg')
@@ -429,17 +431,17 @@ function editEntry(id=null,sym=''){
  valid(d);if(tab===1)resetFilters();save(d,entry.apply?'已保存，持仓已重算':'已保存交易')
  },old?()=>{let d=clone(db);d.events=d.events.filter(x=>x.id!==id);save(d,'已删除')}:null)
  function hint(){
- const k=val('kind'),isTrade=trades.includes(k),past=val('time')<=db.base,can=isTrade&&!past&&val('cur')==='USD'&&done({state:val('state')})
+ const k=val('kind'),fundTrade=['基金认购','基金赎回'].includes(k),isTrade=trades.includes(k),past=val('time')<=db.base,can=isTrade&&!past&&val('cur')==='USD'&&done({state:val('state')})
  $('basisField').hidden=!['卖出','基金赎回'].includes(k);$('basis').disabled=$('basisField').hidden
  $('assoc').hidden=!can
- $('qty').required=k==='兑换'||(can&&$('apply').checked)
+ $('qty').required=(!old&&fundTrade)||k==='兑换'||(can&&$('apply').checked)
  $('sym').required=isTrade||['股息','定投计划'].includes(k)
  $('money').required=moneyKinds.includes(k)
  $('money').disabled=!moneyKinds.includes(k)
  $('qty').disabled=!isTrade&&!['基金认购','基金赎回'].includes(k)
- $('hint').textContent=can?(k==='兑换'?'勾选后按零成本加入，请在持仓页更新参考价。':'填入实际股数并勾选才会更新持仓。手续费已含在交收金额时，无需另记。'):past&&isTrade?'早于或等于快照时间，仅保存流水，不重复计入持仓。':moneyKinds.includes(k)?'已完成的收支按币种分别汇总。':'此记录不现金变动（买入为负）。'
+ $('hint').textContent=fundTrade?'当前只自动估值已接入的港元基金。请核对币种和份额，代码填写对应 ISIN '+(market.fund?.isin||'')+'。':can?(k==='兑换'?'勾选后按零成本加入，请在持仓页更新参考价。':'填入实际股数并勾选才会更新持仓。手续费已含在交收金额时，无需另记。'):past&&isTrade?'早于或等于快照时间，仅保存流水，不重复计入持仓。':moneyKinds.includes(k)?'已完成的收支按币种分别汇总。':'此记录不现金变动（买入为负）。'
  }
- for(let i of ['kind','time','state','apply','cur'])$(i).onchange=hint
+ for(let i of ['kind','time','state','apply','cur'])$(i).onchange=()=>{if(i==='kind'&&!old&&['基金认购','基金赎回','基金退款','基金分红'].includes(val('kind'))){$('cur').value='HKD'}hint()}
  hint()
 }
 function quotes(){
