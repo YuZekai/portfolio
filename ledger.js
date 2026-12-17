@@ -99,7 +99,7 @@ document.addEventListener('click',ev=>{
  const a=b.dataset.action
  if(a==='go0'||a==='go1')go(+a[2])
  else if(a==='record')editEntry(null,b.dataset.symbol)
- else ({exportHistory,refreshMarket,editCash,explainValue,historyView,showRealized,showFlow,togglePositions,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
+ else ({exportHistory,refreshMarket,editCash,explainValue,historyView,holdingHistory,showRealized,showFlow,togglePositions,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
 })
 function onfilter(e){let k=e.target.dataset.filter;if(['text','month','kind'].includes(k)){filter[k]=e.target.value;refreshLogs()}}
 document.addEventListener('input',onfilter)
@@ -220,7 +220,7 @@ function marketHead(st){
  <span><small>账户总资产 · USD</small><b>${total===null?'—':cash(total)}</b></span>
  <button class="plain" data-action="editCash"><small>美元现金 ${ic('next')}</small><b>${cashState?cash(cashState.balance):'录入余额'}</b></button>
  <button class="plain" data-action="explainValue"><small>美股累计盈亏 · USD ${ic('next')}</small><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></button>
- <div class="market-actions"><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
+ <div class="market-actions"><button class="link" data-action="holdingHistory">历史持仓</button><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
  </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''}${asOf} · 报价可能延迟</small><small>${cashState?'现金基准 '+cashState.anchor.day+' · 流水截至 '+cashState.lastDay:'录入美元现金余额后显示账户总资产'}</small></div>
  ${issue?'<small class="warn">'+esc(issue)+'</small>':''}</section>`
 }
@@ -239,6 +239,21 @@ function historyView(){
  const rows=stockHistory();
  openBox('美元账户估值历史',`<div class="full soft">按 UTC+8 每天记录最近一次美股估值。账户总资产按当时的现金账本余额计算。</div><div class="full scroll">${rows.length?'<table><tr><th>日期</th><th>美股市值 USD</th><th>美元现金</th><th>总资产 USD</th></tr>'+rows.map(({day,info:v})=>`<tr><td>${day}</td><td>${cash(v.mv)}</td><td>${Number.isFinite(v.cash)?cash(v.cash):'—'}</td><td>${Number.isFinite(v.total)?cash(v.total):'—'}</td></tr>`).join('')+'</table>':empty()}</div>`)
 }
+function holdingHistory(){
+ const {list,earned}=stats(db);
+ const held=new Set(list.map(p=>p.sym));
+ const sales=earned.currencies[0].sales.filter(({e})=>e.kind==='卖出');
+ const saleRows=sales.map(({e,qty,pl})=>{
+  const status=held.has(e.sym)?'仍持有':e.fullExit?'已清仓':e.apply?'当前无持仓':'待核对';
+  return `<tr><td>${esc(e.sym)}</td><td>${e.date.slice(0,10)}</td><td>${qty??'—'}</td><td>${cash(e.money)}</td><td class="${cls(pl)}">${pl===null?'待补成本':signed(pl)}</td><td>${status}</td></tr>`;
+ }).join('');
+ const records=stockHistory().filter(r=>Array.isArray(r.info.holdings)).map(({day,info})=>({day:day+' · 日估值',positions:info.holdings}));
+ records.push({day:date(db.base)+' · 券商快照',positions:db.positions});
+ const view=records.map(({day,positions})=>`<details class="space"><summary>${esc(day)} · ${positions.length} 个标的</summary><div class="scroll"><table><thead><tr><th>标的</th><th>股数</th><th>参考价 USD</th><th>市值 USD</th></tr></thead><tbody>${positions.map(p=>`<tr><td>${esc(p.sym)}</td><td>${p.qty}</td><td>${p.price>0?cash(p.price):'—'}</td><td>${cash(p.val)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
+ openBox('历史持仓',`<section class="full"><h3>卖出记录</h3><div class="scroll">${sales.length?'<table><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div></section>
+ <section class="full"><h3>持仓快照 · UTC+8</h3>${view}</section>`);
+}
+
 function repaint(){if(db&&authorized&&!tab&&!$('dlg').open&&!saving)render()}
 async function refreshMarket(){
  if(!db||!authorized)return
@@ -263,9 +278,10 @@ async function refreshMarket(){
   const incomplete=syms.filter(s=>!market.prices[s]||market.prices[s].cached)
   if(incomplete.length)notice='暂未取得 '+incomplete.join('、')+'，已保留可用参考值'
   else if(mv!==null&&pl!==null&&st.list.every(p=>p.feed&&!p.cached)){
-   const info={prices:Object.fromEntries(syms.map(s=>[s,market.prices[s]])),scope:'us-stocks',fx:null,fund:null,mv,pl,cash:cashState?.balance??null,total,rev}
+   const holdings=st.list.map(({sym,qty,price,val})=>({sym,qty,price,val}));
+   const info={holdings,prices:Object.fromEntries(syms.map(s=>[s,market.prices[s]])),scope:'us-stocks',fx:null,fund:null,mv,pl,cash:cashState?.balance??null,total,rev}
    const prev=marks[0]
-   if(prev?.day!==local8().slice(0,10)||prev.info.rev!==rev||mv!==prev.info.mv||pl!==prev.info.pl||total!==prev.info.total||prev.info.scope!==info.scope||syms.some(s=>prev.info.prices?.[s]?.at!==info.prices[s].at)){
+   if(prev?.day!==local8().slice(0,10)||!prev.info.holdings||prev.info.rev!==rev||mv!==prev.info.mv||pl!==prev.info.pl||total!==prev.info.total||prev.info.scope!==info.scope||syms.some(s=>prev.info.prices?.[s]?.at!==info.prices[s].at)){
     const response=await client.rpc('portfolio_marks',{info_in:info,expected:rev})
     if(!response.error&&authorized){marks=response.data;loadedMarks=true}
     else notice='行情已读取，历史估值暂未保存，请同步后重试'
