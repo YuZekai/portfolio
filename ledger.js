@@ -99,7 +99,7 @@ document.addEventListener('click',ev=>{
  const a=b.dataset.action
  if(a==='go0'||a==='go1')go(+a[2])
  else if(a==='record')editEntry(null,b.dataset.symbol)
- else ({exportHistory,refreshMarket,explainValue,historyView,showRealized,showFlow,togglePositions,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
+ else ({exportHistory,refreshMarket,editCash,explainValue,historyView,showRealized,showFlow,togglePositions,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
 })
 function onfilter(e){let k=e.target.dataset.filter;if(['text','month','kind'].includes(k)){filter[k]=e.target.value;refreshLogs()}}
 document.addEventListener('input',onfilter)
@@ -180,28 +180,53 @@ function mergeMarket(data,fromHistory=false){
   if(!market.prices[s]||q.at>=market.prices[s].at)market.prices[s]={...q,cached:fromHistory}
  }
 }
+function cashPosition(){
+ const anchor=db.usdCash;
+ if(!anchor)return null;
+ const changes=transactions().filter(e=>active(e)&&e.date.slice(0,10)>anchor.day);
+ const balance=round(anchor.amount+changes.reduce((total,e)=>total+(neg.includes(e.kind)?-e.money:e.money),0));
+ return {anchor,balance,lastDay:changes[0]?.date.slice(0,10)||anchor.day};
+}
+function editCash(){
+ const state=cashPosition();
+ const anchor=state?.anchor;
+ openBox('美元现金余额',`
+  <div class="soft full">${state?'账本余额 '+cash(state.balance)+' · 流水截至 '+state.lastDay+'<br>':''
+  }填入银行该日收盘后的美元活期余额。账本从次日起按美元交收、股息、返费、入金和出金更新余额。可用下一份月结单对账。</div>
+  ${field('cashDay','余额日期',anchor?.day||local8().slice(0,10),'type="date" required max="'+local8().slice(0,10)+'"')}
+  ${field('cashAmount','账单余额 · USD',anchor?.amount,'type="number" step=".01" min="0" max="9999999999" required')}
+  `,()=>{
+   const next=clone(db);
+   next.usdCash={day:val('cashDay'),amount:Number(val('cashAmount'))};
+   save(next,'美元现金已更新');
+  });
+}
+
 function valuation(st){
+ const cashState=cashPosition();
  const net=flow('USD').net;
  const unlinked=transactions().some(e=>done(e)&&trades.includes(e.kind)&&e.date>db.base&&!e.apply);
  const hasPrices=st.list.every(p=>p.price>0);
  const mv=hasPrices?st.total:null;
- return {net,unlinked,mv,pl:hasPrices&&!unlinked?round(st.total-net):null};
+ return {net,unlinked,mv,cashState,total:mv!==null&&cashState?round(mv+cashState.balance):null,pl:hasPrices&&!unlinked?round(st.total-net):null};
 }
 function marketHead(st){
- const {pl,unlinked}=valuation(st)
+ const {pl,unlinked,total,cashState}=valuation(st)
  const count=st.list.filter(p=>p.feed&&!p.cached).length
  const times=st.list.filter(p=>p.feed&&!p.cached).map(p=>p.at).sort()
  const asOf=times.length?' · '+date(times[0]).slice(5)+(times.at(-1)===times[0]?'':'–'+(times[0].slice(0,10)===times.at(-1).slice(0,10)?times.at(-1).slice(11):date(times.at(-1)).slice(5)))+' UTC+8':''
  const issue=unlinked?'有交易待核对持仓，累计盈亏暂缺':notice
  return `<section class="quotes"><div class="row tape">
- <button class="plain" data-action="explainValue"><small>累计盈亏 · USD ${ic('next')}</small><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></button>
+ <span><small>账户总资产 · USD</small><b>${total===null?'—':cash(total)}</b></span>
+ <button class="plain" data-action="editCash"><small>美元现金 ${ic('next')}</small><b>${cashState?cash(cashState.balance):'录入余额'}</b></button>
+ <button class="plain" data-action="explainValue"><small>美股累计盈亏 · USD ${ic('next')}</small><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></button>
  <div class="market-actions"><button class="link" data-action="historyView">估值历史</button><button class="btn" data-action="refreshMarket" ${fetching?'disabled':''}>${fetching?'查询中…':'刷新行情'}</button></div>
- </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''}${asOf} · 报价可能延迟</small></div>
+ </div><div class="row feed"><small>美股常规时段 · ${count}/${st.list.length} 项在线${count<st.list.length?'，其余沿用参考价':''}${asOf} · 报价可能延迟</small><small>${cashState?'现金基准 '+cashState.anchor.day+' · 流水截至 '+cashState.lastDay:'录入美元现金余额后显示账户总资产'}</small></div>
  ${issue?'<small class="warn">'+esc(issue)+'</small>':''}</section>`
 }
 function explainValue(){
  const {net,mv,pl}=valuation(stats(db));
- openBox('累计盈亏 · USD',`<section class="full">
+ openBox('美股累计盈亏 · USD',`<section class="full">
  <div class="row"><span>美股市值</span><b>${mv===null?'—':cash(mv)}</b></div>
  <div class="row space"><span>减去净投入</span><b>${cash(net)}</b></div>
  <div class="row space"><span>累计盈亏</span><b class="${cls(pl)}">${pl===null?'—':signed(pl)}</b></div>
@@ -212,7 +237,7 @@ function stockHistory(){
 }
 function historyView(){
  const rows=stockHistory();
- openBox('美股估值历史',`<div class="full soft">按 UTC+8 每天保存最近一次完整的美股估值。</div><div class="full scroll">${rows.length?'<table><tr><th>日期</th><th>市值 USD</th><th>累计盈亏 USD</th></tr>'+rows.map(({day,info:v})=>`<tr><td>${day}</td><td>${cash(v.mv)}</td><td class="${cls(v.pl)}">${signed(v.pl)}</td></tr>`).join('')+'</table>':empty()}</div>`)
+ openBox('美元账户估值历史',`<div class="full soft">按 UTC+8 每天记录最近一次美股估值。账户总资产按当时的现金账本余额计算。</div><div class="full scroll">${rows.length?'<table><tr><th>日期</th><th>美股市值 USD</th><th>美元现金</th><th>总资产 USD</th></tr>'+rows.map(({day,info:v})=>`<tr><td>${day}</td><td>${cash(v.mv)}</td><td>${Number.isFinite(v.cash)?cash(v.cash):'—'}</td><td>${Number.isFinite(v.total)?cash(v.total):'—'}</td></tr>`).join('')+'</table>':empty()}</div>`)
 }
 function repaint(){if(db&&authorized&&!tab&&!$('dlg').open&&!saving)render()}
 async function refreshMarket(){
@@ -234,13 +259,13 @@ async function refreshMarket(){
   for(let q of Object.values(market.prices))if(q)q.cached=true
   if(error||!data?.prices)throw Error('行情服务暂不可用'+(error?.context?.status?' ('+error.context.status+')':'')+'，保留上次参考价')
   mergeMarket(data)
-  const st=stats(db),{mv,pl}=valuation(st)
+  const st=stats(db),{mv,pl,cashState,total}=valuation(st)
   const incomplete=syms.filter(s=>!market.prices[s]||market.prices[s].cached)
   if(incomplete.length)notice='暂未取得 '+incomplete.join('、')+'，已保留可用参考值'
   else if(mv!==null&&pl!==null&&st.list.every(p=>p.feed&&!p.cached)){
-   const info={prices:Object.fromEntries(syms.map(s=>[s,market.prices[s]])),scope:'us-stocks',fx:null,fund:null,mv,pl,rev}
+   const info={prices:Object.fromEntries(syms.map(s=>[s,market.prices[s]])),scope:'us-stocks',fx:null,fund:null,mv,pl,cash:cashState?.balance??null,total,rev}
    const prev=marks[0]
-   if(prev?.day!==local8().slice(0,10)||prev.info.rev!==rev||mv!==prev.info.mv||pl!==prev.info.pl||prev.info.scope!==info.scope||syms.some(s=>prev.info.prices?.[s]?.at!==info.prices[s].at)){
+   if(prev?.day!==local8().slice(0,10)||prev.info.rev!==rev||mv!==prev.info.mv||pl!==prev.info.pl||total!==prev.info.total||prev.info.scope!==info.scope||syms.some(s=>prev.info.prices?.[s]?.at!==info.prices[s].at)){
     const response=await client.rpc('portfolio_marks',{info_in:info,expected:rev})
     if(!response.error&&authorized){marks=response.data;loadedMarks=true}
     else notice='行情已读取，历史估值暂未保存，请同步后重试'
@@ -285,6 +310,8 @@ function stats(d){
 }
 
 function valid(d){
+ if(d.usdCash!=null&&(!isDay(d.usdCash.day)||!Number.isFinite(d.usdCash.amount)||d.usdCash.amount<0||d.usdCash.amount>9999999999))
+  throw Error('请核对美元现金的余额日期和金额。');
  const ok=(v,m=140)=>typeof v==='string'&&v.length<=m,dt=v=>ok(v,16)&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v)&&isFinite(Date.parse(v)),num=v=>Number.isFinite(v)&&v>0&&v<1e12,sym=v=>ok(v)&&symbols.test(v),unique=(a,k)=>new Set(a.map(p=>p[k])).size===a.length
  if(d.version!==1||!dt(d.base)||!Array.isArray(d.positions)||!Array.isArray(d.events)||!Array.isArray(d.plans)||!d.quotes||Array.isArray(d.quotes)||typeof d.quotes!=='object'||!unique(d.events,'id')||!unique(d.positions,'sym')||!unique(d.plans,'sym'))throw Error('账本结构不正确，或有重复记录。')
  for(let e of d.events)if(!ok(e.id,70)||!e.id||!dt(e.date)||!kinds.includes(e.kind)||!states.includes(e.state)||!['USD','HKD'].includes(e.cur)||!(sym(e.sym)||e.sym==='')||(!e.sym&&[...trades,'股息','定投计划'].includes(e.kind))||!ok(e.note,500)||typeof e.apply!=='boolean'||!(num(e.money)||e.money===null&&!moneyKinds.includes(e.kind))||!(num(e.qty)||e.qty===null&&e.kind!=='兑换'))throw Error('请检查日期、代码、金额和股数。买卖需填正数金额，兑换需填股数。')
@@ -437,8 +464,8 @@ function csv(all=false){saveCsv('投资流水',[['时间','类别','代码','币
 function positionsCSV(){saveCsv('美股持仓',[['代码','名称','数量','成本单价','参考价','市值USD','持仓盈亏USD','持仓盈亏率%','参考价时间'],...stats(db).list.map(p=>[p.sym,p.name,p.qty,p.cost,p.price,p.val,p.pl,p.pct,date(p.at)])])}
 function backup(){download('拾股备份-'+now().replace(':','-')+'.json',JSON.stringify(db,null,2))}
 function exportHistory(){
- saveCsv('美股估值历史',[['日期 UTC+8','市值 USD','累计盈亏 USD','报价与来源'],
-  ...stockHistory().map(({day,info})=>[day,info.mv,info.pl,JSON.stringify(info.prices)])]);
+ saveCsv('美股估值历史',[['日期 UTC+8','美股市值 USD','美元现金','总资产 USD','美股累计盈亏 USD','报价与来源'],
+  ...stockHistory().map(({day,info})=>[day,info.mv,info.cash,info.total,info.pl,JSON.stringify(info.prices)])]);
 }
 function manage(){
  openBox('数据管理',`<div class="soft full">数据保存在私人数据库中，刷新或关闭页面后需重新登录。完整备份包含存档的原始流水。</div>
