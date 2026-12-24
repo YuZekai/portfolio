@@ -7,13 +7,13 @@ const {project,publishableKey}=window.ledgerConfig
 const home=location.origin+location.pathname
 const statusText=(m)=>{$('message').textContent=m}
 function screen(title,body,mode='none'){
- $('lock').hidden=false;$('content').hidden=true;$('rail').hidden=true
+ $('lock').hidden=false;$('content').hidden=true;$('rail').hidden=true;$('publicShowcase').hidden=true
  $('lockTitle').textContent=title;statusText(body)
  $('signin').hidden=mode!=='login';$('start').hidden=mode!=='start';$('restart').hidden=mode!=='retry'
  $('leave').hidden=!authorized&&mode!=='retry'
 }
 function showBook(payload){
- valid(payload);db=payload;$('lock').hidden=true;$('content').hidden=false;$('rail').hidden=false
+ valid(payload);db=payload;$('publicShowcase').hidden=true;$('lock').hidden=true;$('content').hidden=false;$('rail').hidden=false
  $('banner').replaceChildren();render();queueMicrotask(refreshMarket)
 }
 async function synchronize(){
@@ -88,9 +88,9 @@ async function boot(){
  if(error)throw error
  }catch{$('signin').disabled=false;statusText('登录未完成，请检查网络和 GitHub 登录配置。')}
  }
- if(!code){screen('私人投资账本',url.searchParams.has('error')?'授权未完成，请重试。':'仅指定的 GitHub 账号可读取和修改记录。','login');return}
+ if(!code){screen('私人投资账本',url.searchParams.has('error')?'授权未完成，请重试。':'仅指定的 GitHub 账号可读取和修改私人账本。','login');await renderPublicHome();return}
  const {error,data}=await client.auth.exchangeCodeForSession(code)
- if(error||!data.session){screen('登录未完成','请在当前标签页重新登录。','login');return}
+ if(error||!data.session){screen('登录未完成','请在当前标签页重新登录。','login');await renderPublicHome();return}
  await synchronize()
 }
 document.addEventListener('click',ev=>{
@@ -250,7 +250,7 @@ function holdingHistory(st){
  const records=stockHistory().filter(r=>Array.isArray(r.info.holdings)).map(({day,info})=>({day:day+' · 日估值',positions:info.holdings}));
  records.push({day:date(db.base)+' · 券商快照',positions:db.positions});
  const view=records.map(({day,positions})=>`<details class="space" data-holding-day="${esc(day)}"><summary>${esc(day)} · ${positions.length} 个标的</summary><div class="scroll"><table data-sort-id="${esc(day)}"><thead><tr><th>标的</th><th>股数</th><th>参考价 USD</th><th>市值 USD</th></tr></thead><tbody>${positions.map(p=>`<tr><td>${esc(p.sym)}</td><td>${p.qty}</td><td>${p.price>0?cash(p.price):'—'}</td><td>${cash(p.val)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
- return `<section class="history-holdings"><div class="row tabhead"><h2>历史持仓</h2><button class="link" data-action="shareClosed">分享已平仓仓位</button></div><h3>卖出记录</h3><div class="scroll">${sales.length?'<table data-sort-id="historical-sales"><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div>
+ return `<section class="history-holdings"><div class="row tabhead"><h2>历史持仓</h2><button class="link" data-action="shareClosed">管理公开展示</button></div><h3>卖出记录</h3><div class="scroll">${sales.length?'<table data-sort-id="historical-sales"><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div>
  <h3>持仓快照 · UTC+8</h3>${view}</section>`;
 }
 
@@ -271,47 +271,129 @@ function closedShareRows(st){
  }).filter(Boolean);
 }
 
-function shareClosed(){
- const candidates=closedShareRows(stats(db));
- openBox('分享已平仓仓位',`
-  <p class="soft full">选择要展示的标的。拿到链接的人无需登录即可查看选中的代码和日期。勾选后可同时展示已记录的卖出盈亏。</p>
-  ${candidates.length?`<fieldset class="full share-fields"><legend>已平仓标的</legend>
-   ${candidates.map(({sym,day},i)=>`<label class="check"><input type="checkbox" name="sharedHolding" value="${i}" checked> ${esc(sym)} · ${esc(day)}</label>`).join('')}
-   <label class="check"><input type="checkbox" id="sharedProfit">包含卖出盈亏 · USD</label>
-  </fieldset>
-  <div id="closedPreview" class="full"></div>
-  <div class="row full"><a id="openClosed" target="_blank" rel="noopener noreferrer">打开预览</a><button id="copyClosed" class="btn" type="button">复制分享链接</button></div>
-  <label class="full">分享链接<input id="closedLink" type="url" readonly></label><small id="closedNotice" class="full" role="status"></small>`:empty()}
- `);
- if(!candidates.length)return;
- const dialog=$('dlg');
- const preview=$('closedPreview'), open=$('openClosed'), copy=$('copyClosed'), link=$('closedLink');
- function update(){
-  const includeProfit=$('sharedProfit').checked;
-  const selected=Array.from(dialog.querySelectorAll('input[name="sharedHolding"]:checked'),box=>candidates[Number(box.value)]);
-  const rows=selected.map(({sym,day,profit})=>includeProfit?[sym,day,profit]:[sym,day]);
-  const tooLong=rows.length>50;
-  const shareUrl=new URL('./closed.html',home);
-  shareUrl.hash=encodeURIComponent(JSON.stringify(rows));
-  const enabled=rows.length>0&&!tooLong;
-  $('closedNotice').textContent=tooLong?'每个链接最多展示 50 个标的。':'';
-  open.hidden=!enabled;copy.disabled=!enabled;link.value=enabled?shareUrl.href:'';
-  if(enabled)open.href=shareUrl.href;
-  else open.removeAttribute('href');
-  preview.innerHTML=enabled?`<div class="scroll"><table><thead><tr><th>标的</th><th>平仓日期</th>${includeProfit?'<th>卖出盈亏 · USD</th>':''}</tr></thead><tbody>${selected.map(({sym,day,profit})=>`<tr><td>${esc(sym)}</td><td>${esc(day)}</td>${includeProfit?`<td>${profit===null?'—':signed(profit)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty();
-  if(enabled)enhanceTables(preview,'share-preview');
+const emptyShowcase=()=>({revision:0,snapshot:{rows:[],showMoney:false,showProfit:false}});
+let showcaseState=emptyShowcase();
+let showcaseBusy=false;
+
+function publicRows(st,selection,showMoney,showProfit){
+ const trades=transactions().filter(e=>done(e)&&['买入','卖出'].includes(e.kind)).reverse();
+ return closedShareRows(st).filter(row=>selection.has(row.sym)).map(({sym,day,profit})=>{
+  const history=trades.filter(e=>e.sym===sym);
+  return {
+   sym,day,
+   ...(showProfit?{profit}:{}),
+   trades:history.map(e=>{
+    const qty=e.qty??st.earned.byId.get(e.id)?.qty??null;
+    return {
+     side:e.kind,date:e.dateOnly?e.date.slice(0,10):e.date,qty,
+     ...(showMoney&&Number.isFinite(e.money)?{amount:e.money}:{})
+    };
+   })
+  };
+ });
+}
+
+function showcaseCards(snapshot){
+ if(!snapshot.rows.length)return '<p class="empty">暂无公开的已平仓仓位。</p>';
+ return snapshot.rows.map(entry=>`
+  <section class="showcase-card">
+   <div class="row tabhead"><h3>${esc(entry.sym)}</h3><small>平仓日期 · ${esc(entry.day)}</small></div>
+   ${snapshot.showProfit?`<div class="row space"><small>已记录卖出盈亏 · USD</small><b class="${cls(entry.profit)}">${Number.isFinite(entry.profit)?signed(entry.profit):'—'}</b></div>`:''}
+   <div class="scroll"><table data-sort-id="${esc(entry.sym)}"><thead><tr><th>买卖</th><th>记账时间 · UTC+8</th><th>股数</th>${snapshot.showMoney?'<th>交收金额 · USD</th>':''}</tr></thead><tbody>
+   ${entry.trades.map(trade=>`<tr><td>${esc(trade.side)}</td><td data-value="${esc(trade.date)}">${esc(date(trade.date))}</td><td>${trade.qty===null?'—':f(trade.qty,8).replace(/\.?0+$/,'')}</td>${snapshot.showMoney?`<td>${Number.isFinite(trade.amount)?cash(trade.amount):'—'}</td>`:''}</tr>`).join('')}
+   </tbody></table></div>
+  </section>`).join('');
+}
+
+async function readShowcase(){
+ const {data,error}=await client.rpc('portfolio_showcase');
+ if(error||!data||!Array.isArray(data.snapshot?.rows))throw Error('showcase unavailable');
+ showcaseState=data;
+ return data;
+}
+
+async function renderPublicHome(){
+ const target=$('publicShowcase');
+ try{
+  const {snapshot,updatedAt}=await readShowcase();
+  if(authorized)return;
+  if(!snapshot.rows.length)return;
+  $('lockTitle').textContent='登录私人账本';
+  target.innerHTML=`<div class="row tabhead"><h2>已平仓仓位</h2><small>更新于 ${updatedAt?esc(date(local8(Date.parse(updatedAt))))+' UTC+8':'—'}</small></div>
+   ${showcaseCards(snapshot)}
+   <p class="soft">买卖时间按账本记录。仅有日期的流水以日期显示；股数缺失时用「—」表示。</p>`;
+  enhanceTables(target,'public-showcase');
+  target.hidden=false;
+ }catch{
+  if(!authorized)statusText('公开展示暂未加载。可登录私人账本，或刷新页面重试。');
  }
- dialog.onchange=event=>{if(event.target.name==='sharedHolding'||event.target.id==='sharedProfit')update()};
- copy.onclick=async()=>{
-  try{
-   await navigator.clipboard.writeText(link.value);
-   $('closedNotice').textContent='分享链接已复制。';
-  }catch{
-   link.focus();link.select();
-   $('closedNotice').textContent='链接已选中，可手动复制。';
+}
+
+async function shareClosed(){
+ if(showcaseBusy||!authorized||!db)return;
+ showcaseBusy=true;
+ const book=db;
+ try{
+  const {snapshot}=await readShowcase();
+  if(!authorized||book!==db||$('dlg').open)return;
+  const st=stats(db);
+  const candidates=closedShareRows(st);
+  const published=new Set(snapshot.rows.map(row=>row.sym));
+  openBox('首页公开展示',`
+   <p class="soft full">发布后，任何访客打开账本首页都能看见选中的已平仓标的、买卖时间和股数。下方可预览公开内容。</p>
+   <fieldset class="full share-fields"><legend>选择已平仓标的</legend>
+    ${candidates.length?candidates.map(({sym,day},index)=>`<label class="check"><input type="checkbox" name="publicHolding" value="${index}" ${published.has(sym)?'checked':''}> ${esc(sym)} · ${esc(day)}</label>`).join(''):'目前没有可发布的已平仓标的。'}
+    <label class="check"><input type="checkbox" id="showTradeMoney" ${snapshot.showMoney?'checked':''}>显示每笔交收金额 · USD</label>
+    <label class="check"><input type="checkbox" id="showSaleProfit" ${snapshot.showProfit?'checked':''}>显示卖出盈亏 · USD</label>
+   </fieldset>
+   <div id="showcasePreview" class="full"></div>
+   <div class="row full showcase-actions">
+    <button id="removeShowcase" class="btn" type="button" ${published.size?'':'hidden'}>撤下公开展示</button>
+    <button id="publishShowcase" class="primary" type="button">发布到首页</button>
+   </div>`);
+  const dialog=$('dlg'), preview=$('showcasePreview'), publish=$('publishShowcase'), remove=$('removeShowcase');
+  function getCandidate(){
+   const selection=new Set(Array.from(dialog.querySelectorAll('input[name="publicHolding"]:checked'),box=>candidates[Number(box.value)].sym));
+   const showMoney=$('showTradeMoney').checked;
+   const showProfit=$('showSaleProfit').checked;
+   return {rows:publicRows(st,selection,showMoney,showProfit),showMoney,showProfit};
   }
- };
- update();
+  function update(){
+   const candidate=getCandidate();
+   const limit=candidate.rows.length>50||candidate.rows.some(row=>row.trades.length>150)||JSON.stringify(candidate).length>48000;
+   publish.disabled=showcaseBusy||!candidate.rows.length||limit;
+   remove.disabled=showcaseBusy;
+   $('err').textContent=limit?'公开展示最多 50 个标的、每个标的最多 150 笔，请减少选择。':'';
+   preview.innerHTML=showcaseCards(candidate);
+   enhanceTables(preview,'public-preview');
+  }
+  async function commit(candidate){
+   if(showcaseBusy||book!==db)return;
+   const expected=showcaseState.revision;
+   const sourceRevision=revision;
+   showcaseBusy=true;
+   const inputs=Array.from(dialog.querySelectorAll('input, button'));
+   for(const el of inputs)el.disabled=true;
+   try{
+    const {data,error}=await client.rpc('portfolio_publish_showcase',{expected,source_revision:sourceRevision,candidate});
+    if(error||!data||data.revision!==expected+1)throw error||Error('publish');
+    showcaseState=data;
+    dialog.close();
+    tell(candidate.rows.length?'已发布到首页':'已撤下公开展示');
+   }catch(error){
+    const message=error?.code==='40001'?'账本或公开内容已更新。请关闭窗口并重新打开发布页面。':'暂时无法确认发布。关闭后重新打开可核对状态。';
+    for(const el of inputs)el.disabled=false;
+    $('err').textContent=message;
+   }finally{showcaseBusy=false}
+  }
+  dialog.onchange=update;
+  publish.onclick=()=>commit(getCandidate());
+  remove.onclick=()=>commit(emptyShowcase().snapshot);
+  showcaseBusy=false;
+  update();
+ }catch{
+  if(authorized)tell('暂时无法读取公开展示状态');
+ }finally{showcaseBusy=false}
 }
 
 function repaint(){if(db&&authorized&&!tab&&!$('dlg').open&&!saving)render()}
