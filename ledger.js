@@ -99,7 +99,7 @@ document.addEventListener('click',ev=>{
  const a=b.dataset.action
  if(a==='go0'||a==='go1')go(+a[2])
  else if(a==='record')editEntry(null,b.dataset.symbol)
- else ({exportHistory,refreshMarket,editCash,explainValue,historyView,showRealized,showFlow,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
+ else ({exportHistory,refreshMarket,editCash,explainValue,historyView,shareClosed,showRealized,showFlow,quotes,snapshot,positionsCSV,backup,all:()=>{resetFilters();go(1)},reset:()=>{resetFilters();render()},export:()=>csv(),exportAll:()=>csv(true),close:()=>$('dlg').close(),file:()=>$('file').click()})[a]?.()
 })
 function onfilter(e){let k=e.target.dataset.filter;if(['text','month','kind'].includes(k)){filter[k]=e.target.value;refreshLogs()}}
 document.addEventListener('input',onfilter)
@@ -250,8 +250,68 @@ function holdingHistory(st){
  const records=stockHistory().filter(r=>Array.isArray(r.info.holdings)).map(({day,info})=>({day:day+' · 日估值',positions:info.holdings}));
  records.push({day:date(db.base)+' · 券商快照',positions:db.positions});
  const view=records.map(({day,positions})=>`<details class="space" data-holding-day="${esc(day)}"><summary>${esc(day)} · ${positions.length} 个标的</summary><div class="scroll"><table data-sort-id="${esc(day)}"><thead><tr><th>标的</th><th>股数</th><th>参考价 USD</th><th>市值 USD</th></tr></thead><tbody>${positions.map(p=>`<tr><td>${esc(p.sym)}</td><td>${p.qty}</td><td>${p.price>0?cash(p.price):'—'}</td><td>${cash(p.val)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
- return `<section class="history-holdings"><div class="row tabhead"><h2>历史持仓</h2></div><h3>卖出记录</h3><div class="scroll">${sales.length?'<table data-sort-id="historical-sales"><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div>
+ return `<section class="history-holdings"><div class="row tabhead"><h2>历史持仓</h2><button class="link" data-action="shareClosed">分享已平仓仓位</button></div><h3>卖出记录</h3><div class="scroll">${sales.length?'<table data-sort-id="historical-sales"><thead><tr><th>标的</th><th>交收日期</th><th>股数</th><th>回款 USD</th><th>交易盈亏 USD</th><th>持仓状态</th></tr></thead><tbody>'+saleRows+'</tbody></table>':empty()}</div>
  <h3>持仓快照 · UTC+8</h3>${view}</section>`;
+}
+
+function closedShareRows(st){
+ const held=new Set(st.list.map(position=>position.sym));
+ const bySymbol=new Map();
+ for(const sale of st.earned.currencies[0].sales){
+  const {e}=sale;
+  if(e.kind!=='卖出'||held.has(e.sym))continue;
+  if(!bySymbol.has(e.sym))bySymbol.set(e.sym,[]);
+  bySymbol.get(e.sym).push(sale);
+ }
+ return Array.from(bySymbol,([sym,sales])=>{
+  const latest=sales[0];
+  if(!latest.e.fullExit&&!latest.e.apply)return null;
+  const profit=sales.every(sale=>sale.pl!==null)?round(sales.reduce((total,sale)=>total+sale.pl,0)):null;
+  return {sym,day:latest.e.date.slice(0,10),profit};
+ }).filter(Boolean);
+}
+
+function shareClosed(){
+ const candidates=closedShareRows(stats(db));
+ openBox('分享已平仓仓位',`
+  <p class="soft full">选择要展示的标的。拿到链接的人无需登录即可查看选中的代码和日期。勾选后可同时展示已记录的卖出盈亏。</p>
+  ${candidates.length?`<fieldset class="full share-fields"><legend>已平仓标的</legend>
+   ${candidates.map(({sym,day},i)=>`<label class="check"><input type="checkbox" name="sharedHolding" value="${i}" checked> ${esc(sym)} · ${esc(day)}</label>`).join('')}
+   <label class="check"><input type="checkbox" id="sharedProfit">包含卖出盈亏 · USD</label>
+  </fieldset>
+  <div id="closedPreview" class="full"></div>
+  <div class="row full"><a id="openClosed" target="_blank" rel="noopener noreferrer">打开预览</a><button id="copyClosed" class="btn" type="button">复制分享链接</button></div>
+  <label class="full">分享链接<input id="closedLink" type="url" readonly></label><small id="closedNotice" class="full" role="status"></small>`:empty()}
+ `);
+ if(!candidates.length)return;
+ const dialog=$('dlg');
+ const preview=$('closedPreview'), open=$('openClosed'), copy=$('copyClosed'), link=$('closedLink');
+ function update(){
+  const includeProfit=$('sharedProfit').checked;
+  const selected=Array.from(dialog.querySelectorAll('input[name="sharedHolding"]:checked'),box=>candidates[Number(box.value)]);
+  const rows=selected.map(({sym,day,profit})=>includeProfit?[sym,day,profit]:[sym,day]);
+  const tooLong=rows.length>50;
+  const shareUrl=new URL('./closed.html',home);
+  shareUrl.hash=encodeURIComponent(JSON.stringify(rows));
+  const enabled=rows.length>0&&!tooLong;
+  $('closedNotice').textContent=tooLong?'每个链接最多展示 50 个标的。':'';
+  open.hidden=!enabled;copy.disabled=!enabled;link.value=enabled?shareUrl.href:'';
+  if(enabled)open.href=shareUrl.href;
+  else open.removeAttribute('href');
+  preview.innerHTML=enabled?`<div class="scroll"><table><thead><tr><th>标的</th><th>平仓日期</th>${includeProfit?'<th>卖出盈亏 · USD</th>':''}</tr></thead><tbody>${selected.map(({sym,day,profit})=>`<tr><td>${esc(sym)}</td><td>${esc(day)}</td>${includeProfit?`<td>${profit===null?'—':signed(profit)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty();
+  if(enabled)enhanceTables(preview,'share-preview');
+ }
+ dialog.onchange=event=>{if(event.target.name==='sharedHolding'||event.target.id==='sharedProfit')update()};
+ copy.onclick=async()=>{
+  try{
+   await navigator.clipboard.writeText(link.value);
+   $('closedNotice').textContent='分享链接已复制。';
+  }catch{
+   link.focus();link.select();
+   $('closedNotice').textContent='链接已选中，可手动复制。';
+  }
+ };
+ update();
 }
 
 function repaint(){if(db&&authorized&&!tab&&!$('dlg').open&&!saving)render()}
@@ -477,6 +537,7 @@ function openBox(title,content,submit,remove){
  function run(f){try{f()}catch(e){$('err').textContent=e.message}}
  $('frm').onsubmit=e=>{e.preventDefault();if(submit)run(submit)}
  if(remove)$('del').onclick=()=>{if(confirm('确定删除这条记录？如已联动，将同步重算持仓。'))run(remove)}
+ dlg.onchange=null;
  enhanceTables(dlg,title);
  dlg.showModal()
 }
